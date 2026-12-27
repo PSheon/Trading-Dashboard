@@ -45,7 +45,7 @@ export const SETTLEMENT_NEEDS_OWNER = "live_settlement_needs_owner";
  * engine's `risk_cap_*` family (copy-order-reason.ts). */
 const RISK_CAP_REASONS = new Set([
   "live_risk_sizing_above_cap", "live_risk_budget_above_cap", "live_risk_leverage_above_cap", "live_risk_strategy_cap",
-  "live_risk_leverage", "live_risk_leverage_margin", "max_strategy_exposure", "max_user_exposure", "max_coin_exposure",
+  "live_risk_leverage", "live_risk_leverage_margin", "max_order", "max_strategy_exposure", "max_user_exposure", "max_coin_exposure",
 ]);
 export function isRiskCap(reason) {
   return typeof reason === "string" && (RISK_CAP_REASONS.has(reason) || reason.startsWith("risk_cap_"));

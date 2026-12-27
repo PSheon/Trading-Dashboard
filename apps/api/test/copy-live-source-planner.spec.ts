@@ -117,6 +117,46 @@ describe('actual source sizing from retained original observations',()=>{
       expect(()=>planLiveSourceOrder(flip(closeExample('1','0')))).toThrow('live_source_sizing_unproven');
     });
   });
+  // D16 (docs/decisions-2026-10-23.md): a long<->short FLIP of the leader is two legs of one fill, a full close of
+  // the old side (leg 'close', fraction 1) and an open of the new side that depends on that close (copy-math.ts legsOf).
+  describe('D16 flip: a leader fill that crosses zero, long->short and short->long',()=>{
+    const flipFill=(e:LiveSourcePlanInput,side:'B'|'A',sz:string,startPosition:string)=>parseLiveSourceFill({tid:2,oid:8,time:e.now-50,coin:'BTC',side,px:'100',sz,startPosition},
+      {network:'testnet',leaderAddress:e.mandate.leaderAddress,from:e.now-1000,to:e.now,receivedAt:e.now,kind:'fills'});
+    /** `e` re-pointed at one leg of the flip fill (the basis names the fill and the leg it sizes). */
+    const asLeg=(e:LiveSourcePlanInput,fill:LiveSourceFillEvidence,leg:'open'|'close'):LiveSourcePlanInput=>{
+      Object.assign((e.sizingBasis as any).basis,{sourceFillId:fill.id,sourceDigest:fill.sourceDigest,leg,fixedTradeClaim:leg==='open',settledDependency:null});
+      return {...e,fill,leg:canonicalLiveSourceLegs(fill).find(l=>l.leg===leg)!};
+    };
+    it('long->short (sell 6 from +4) is one full close of the long and one open of 2 short, both with the fill\'s trade key',()=>{
+      const fill=flipFill(structuredClone(example()),'A','6','4'),legs=canonicalLiveSourceLegs(fill);
+      expect(legs).toMatchObject([{leg:'close',sign:1,size:'4',fraction:'1'},{leg:'open',sign:-1,size:'2',fraction:null}]);
+      expect(legs[0]!.tradeKey).toBe(legs[1]!.tradeKey);
+    });
+    it('short->long (buy 6 from -4) is one full close of the short and one open of 2 long',()=>{
+      const fill=flipFill(structuredClone(example()),'B','6','-4');
+      expect(canonicalLiveSourceLegs(fill)).toMatchObject([{leg:'close',sign:-1,size:'4',fraction:'1'},{leg:'open',sign:1,size:'2',fraction:null}]);
+    });
+    it('long->short: the close leg sells the whole long the follower holds, reduce-only, whatever the leader\'s own size',()=>{
+      const e=closeExample('80','0',true),fill=flipFill(e,'A','6','4');
+      expect(planLiveSourceOrder(asLeg(e,fill,'close'))).toMatchObject({order:{side:'A',size:'80',reduceOnly:true},nextCarry:'0'});
+    });
+    it('long->short: the open leg sells the new short (not reduce-only) once the follower is flat, naming the close leg it follows',()=>{
+      const e=structuredClone(example()),fill=flipFill(e,'A','6','4'),plan=planLiveSourceOrder(asLeg(e,fill,'open'));
+      expect(plan).toMatchObject({dependsOnLegId:liveSourceLegId('mandate',fill.id,'close'),order:{side:'A',reduceOnly:false}});
+    });
+    it('short->long: the open leg buys the new long (not reduce-only) once the follower is flat, naming the close leg it follows',()=>{
+      const e=structuredClone(example()),fill=flipFill(e,'B','6','-4'),plan=planLiveSourceOrder(asLeg(e,fill,'open'));
+      expect(plan).toMatchObject({dependsOnLegId:liveSourceLegId('mandate',fill.id,'close'),order:{side:'B',reduceOnly:false}});
+    });
+    it('long->short: the open leg is never planned while the follower still holds the long (its close must settle first)',()=>{
+      const e=closeExample('80','0',true);
+      expect(()=>planLiveSourceOrder(asLeg(e,flipFill(e,'A','6','4'),'open'))).toThrow('live_source_sizing_unproven');
+    });
+    it('a reverse copy (direction reverse) of a long->short flip opens the follower\'s LONG: the open leg flips with the direction',()=>{
+      const e=structuredClone(example('fixed','reverse')),fill=flipFill(e,'A','6','4');
+      expect(planLiveSourceOrder(asLeg(e,fill,'open'))).toMatchObject({order:{side:'B',reduceOnly:false}});
+    });
+  });
   describe('the exchange\'s 10 USD order minimum (a basis binding exchangeMinimum)',()=>{
     const bind=(e:LiveSourcePlanInput,patch:Record<string,unknown>={})=>{Object.assign((e.sizingBasis as any).basis,{exchangeMinimum:true,...patch});return e;};
     it('rounds a fixed open up to the minimum within the deployment\'s per-trade maximum, else refuses it for good',()=>{
